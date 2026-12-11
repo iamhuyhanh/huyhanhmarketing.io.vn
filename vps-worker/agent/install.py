@@ -7,10 +7,13 @@ import platform
 import re
 import shutil
 import subprocess
+import urllib.error
 import urllib.request
 from pathlib import Path
 
 ORIGIN = 'https://vps.huyhanhmarketing.io.vn'
+VERSION = '2.0.1'
+USER_AGENT = 'HuyHanh-VPS-Installer/' + VERSION
 EXPECTED = 'AGENT_SHA256_PLACEHOLDER'
 CONFIG = Path('/etc/jason-vps-agent')
 PROGRAM = Path('/usr/local/lib/jason-vps-agent')
@@ -25,6 +28,7 @@ def main():
     for path in (CONFIG, PROGRAM, STATE, UNIT):
         if path.exists():
             raise SystemExit('Da co ' + str(path) + '; dung de tranh ghi de. Kiem tra/backup truoc khi cap nhat.')
+    print('Bo cai agent:', VERSION)
     print('May dich:', platform.node(), '|', platform.machine())
     node = input('Ma may (oracle/openclaw/hermes/n8n): ').strip()
     if node not in ('oracle', 'openclaw', 'hermes', 'n8n'):
@@ -34,19 +38,27 @@ def main():
         raise SystemExit('Khoa agent phai co 64 ky tu hex')
     if input('Cai agent tren may nay, khong restart ung dung. Nhap INSTALL de xac nhan: ').strip() != 'INSTALL':
         raise SystemExit('Da huy')
-    with urllib.request.urlopen(ORIGIN+'/agent/agent.py', timeout=30) as result:
-        code = result.read(200000)
+    download = urllib.request.Request(ORIGIN+'/agent/agent.py', headers={'User-Agent': USER_AGENT})
+    try:
+        with urllib.request.urlopen(download, timeout=30) as result:
+            code = result.read(200000)
+    except urllib.error.HTTPError as exc:
+        raise SystemExit('Tai agent that bai (HTTP ' + str(exc.code) + '). Chua cai gi; kiem tra Cloudflare va tai lai bo cai moi.') from None
+    except urllib.error.URLError:
+        raise SystemExit('Chua tai duoc agent qua HTTPS. Chua cai gi; kiem tra DNS/ket noi mang.') from None
     if hashlib.sha256(code).hexdigest() != EXPECTED:
         raise SystemExit('Ma agent khong khop checksum installer. Tai lai bo cai dung phien ban; chua cai gi.')
     compile(code, 'agent.py', 'exec')
     # Validate the per-node credential before modifying the VPS.
     req = urllib.request.Request(ORIGIN+'/agent/'+node+'/cycle', json.dumps({'probe': True}).encode(),
-        {'Content-Type': 'application/json', 'Authorization': 'Bearer '+token})
+        {'Content-Type': 'application/json', 'Authorization': 'Bearer '+token, 'User-Agent': USER_AGENT})
     try:
         with urllib.request.urlopen(req, timeout=25) as response:
             checked = json.load(response)
         if not checked.get('ok'):
             raise ValueError()
+    except urllib.error.HTTPError as exc:
+        raise SystemExit('Xac thuc agent that bai (HTTP ' + str(exc.code) + '). Chua cai gi; kiem tra token va Cloudflare.') from None
     except Exception:
         raise SystemExit('Chua xac thuc duoc agent voi Cloudflare; chua cai gi. Kiem tra token, DNS va HTTPS.')
     for path in (CONFIG, PROGRAM, STATE):

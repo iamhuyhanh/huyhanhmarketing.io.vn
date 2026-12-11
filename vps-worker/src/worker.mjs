@@ -1,6 +1,6 @@
 import { HTML, SCHEMA, AGENT_SOURCE, INSTALLER } from './assets.mjs';
 
-const VERSION='2.0.0';
+const VERSION='2.0.1';
 const NODE_RE=/^[a-z0-9][a-z0-9_-]{0,47}$/;
 const ORIGIN='https://vps.huyhanhmarketing.io.vn';
 const encoder=new TextEncoder();

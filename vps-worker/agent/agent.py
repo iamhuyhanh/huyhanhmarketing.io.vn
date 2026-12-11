@@ -14,7 +14,8 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 
-VERSION = '2.0.0'
+VERSION = '2.0.1'
+USER_AGENT = 'HuyHanh-VPS-Agent/' + VERSION
 CONFIG = Path('/etc/jason-vps-agent/config.json')
 SERVICES = Path('/etc/jason-vps-agent/services.json')
 STATE = Path('/var/lib/jason-vps-agent')
@@ -139,7 +140,7 @@ def run_job(db, job):
 
 def request(cfg, payload):
     req = urllib.request.Request(cfg['origin'] + '/agent/' + cfg['node_id'] + '/cycle',
-        json.dumps(payload).encode(), {'Content-Type': 'application/json', 'Authorization': 'Bearer ' + cfg['token']})
+        json.dumps(payload).encode(), {'Content-Type': 'application/json', 'Authorization': 'Bearer ' + cfg['token'], 'User-Agent': USER_AGENT})
     with urllib.request.urlopen(req, timeout=25) as result:
         data = result.read(128000)
     return json.loads(data)
