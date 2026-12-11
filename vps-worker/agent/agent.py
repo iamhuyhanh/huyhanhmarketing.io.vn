@@ -70,7 +70,7 @@ def redact(text):
 
 
 def perform(job):
-    if not isinstance(job.get('expires'), (int, float)) or job['expires'] <= time.time():
+    if not isinstance(job.get('expires'), (int, float)) or not math.isfinite(job['expires']) or job['expires'] <= time.time():
         raise ValueError('Lenh da het han, chua thuc thi')
     action, key = job.get('action'), job.get('service')
     if action not in ('restart', 'logs') or not isinstance(key, str) or not SLUG.fullmatch(key):

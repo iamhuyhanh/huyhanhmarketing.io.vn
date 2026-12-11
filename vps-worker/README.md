@@ -25,7 +25,7 @@ node --test tests/worker.test.mjs
 python3 -m unittest discover -s tests -p 'test_*.py' -v
 ```
 
-`dist/worker.mjs` là Worker ESM một file, chứa giao diện và bộ cài agent. Có thể deploy qua Dashboard hoặc Wrangler. Chỉ deploy đúng Worker `huyhanh-vps`.
+`dist/worker.mjs` là Worker ESM một file, chứa giao diện và bộ cài agent. Có thể deploy qua Dashboard hoặc Wrangler. Chỉ deploy đúng Worker `huyhanh-vps`. Build command là `node build.mjs`, deploy command là `node deploy.mjs`. Biến build riêng `D1_DATABASE_ID` giữ ID database ở Cloudflare; script tạo cấu hình runtime trong CI thay vì đưa ID vào repo công khai. `keep_vars: true` giữ các runtime vars đã cấu hình tại Dashboard qua những lần deploy sau. Không commit file `dist/wrangler.runtime.json`.
 
 ## Cloudflare
 

@@ -3,7 +3,8 @@
   "name": "huyhanh-vps",
   "main": "dist/worker.mjs",
   "compatibility_date": "2026-12-11",
-  "workers_dev": true,
+  "workers_dev": false,
+  "keep_vars": true,
   "triggers": {"crons": ["* * * * *"]},
   "vars": {
     "APP_ORIGIN": "https://vps.huyhanhmarketing.io.vn"

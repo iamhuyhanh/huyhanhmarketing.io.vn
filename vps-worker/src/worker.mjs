@@ -172,7 +172,7 @@ async function operatorRoute(request,env,path,who){
   if(path==='/api/jobs')return response(await createJob(env,who.id,data.node_id,data.action,data.service));
   const confirmation=path.match(/^\/api\/jobs\/([a-f0-9-]+)\/confirm$/);if(confirmation)return response(await confirmJob(env,who.id,confirmation[1]));
   if(path==='/api/telegram/pair'){
-    const code=random().slice(0,20);await env.DB.prepare('INSERT INTO pairings(hash,actor,expires) VALUES(?,?,?)').bind(await digest(code),who.id,now()+600).run();
+    const code=random().slice(0,20);await env.DB.prepare('UPDATE pairings SET used=1 WHERE used=0').run();await env.DB.prepare('INSERT INTO pairings(hash,actor,expires) VALUES(?,?,?)').bind(await digest(code),who.id,now()+600).run();
     await audit(env,who.id,'prepare_telegram_pair');return response({command:'/link '+code,expires_seconds:600});
   }
   if(path==='/api/telegram/setup'){
@@ -191,7 +191,7 @@ export async function maintenance(env){
     const conditions=[['offline',node.status==='offline',0],['cpu',node.status==='online'&&node.metrics?.cpu>85,300],['ram',node.status==='online'&&node.metrics?.ram>85,300],['disk',node.status==='online'&&node.metrics?.disk>80,0]];
     for(const[kind,bad,delay]of conditions){
       let row=await env.DB.prepare('SELECT * FROM alerts WHERE node_id=? AND kind=?').bind(node.id,kind).first();
-      if(kind!=='offline'&&node.status==='offline'){if(row&&!row.active)await env.DB.prepare('DELETE FROM alerts WHERE node_id=? AND kind=?').bind(node.id,kind).run();continue;}
+      if(kind!=='offline'&&(node.status==='offline'||typeof node.metrics?.[kind]!=='number')){if(row&&!row.active)await env.DB.prepare('DELETE FROM alerts WHERE node_id=? AND kind=?').bind(node.id,kind).run();continue;}
       if(bad){if(!row){await env.DB.prepare('INSERT INTO alerts(node_id,kind,since) VALUES(?,?,?)').bind(node.id,kind,stamp).run();row={since:stamp,active:0};}
         if(!row.active&&stamp-row.since>=delay){await env.DB.prepare('UPDATE alerts SET active=1 WHERE node_id=? AND kind=?').bind(node.id,kind).run();await notify(env,'alert:'+node.id+':'+kind+':'+row.since,chat,'CẢNH BÁO · '+node.name+'\n'+({offline:'Agent mất kết nối hơn 2 phút.',cpu:'CPU trên 85% kéo dài ít nhất 5 phút.',ram:'RAM trên 85% kéo dài ít nhất 5 phút.',disk:'Ổ đĩa sử dụng trên 80%.'}[kind])+'\n'+(env.APP_ORIGIN||ORIGIN));}
       }else if(row){await env.DB.prepare('DELETE FROM alerts WHERE node_id=? AND kind=?').bind(node.id,kind).run();if(row.active)await notify(env,'recovery:'+node.id+':'+kind+':'+row.since,chat,'PHỤC HỒI · '+node.name+'\n'+kind+' đã trở lại ngưỡng bình thường.');}
