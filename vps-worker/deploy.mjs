@@ -9,6 +9,8 @@ delete config.$schema;
 config.main=resolve('dist/worker.mjs');
 config.d1_databases=[{binding:'DB',database_name:'huyhanh-vps-db',database_id:id}];
 await writeFile('dist/wrangler.runtime.json',JSON.stringify(config,null,2));
-const result=spawnSync('npx',['--yes','wrangler','deploy','--config','dist/wrangler.runtime.json'],{stdio:'inherit',env:process.env});
+// Public CI logs must not print Dashboard variable values in Wrangler's config diff.
+const result=spawnSync('npx',['--yes','wrangler@4.173.1','deploy','--config','dist/wrangler.runtime.json','--log-level','error'],{stdio:'inherit',env:process.env});
 if(result.error)throw result.error;
+if(result.status===0)console.log('Deployed huyhanh-vps successfully; private Dashboard variables preserved.');
 process.exit(result.status??1);
