@@ -1,6 +1,6 @@
 import { HTML, SCHEMA, AGENT_SOURCE, INSTALLER } from './assets.mjs';
 
-const VERSION='2.0.1';
+const VERSION='2.1.0';
 const NODE_RE=/^[a-z0-9][a-z0-9_-]{0,47}$/;
 const ORIGIN='https://vps.huyhanhmarketing.io.vn';
 const encoder=new TextEncoder();
@@ -63,7 +63,17 @@ export function sanitizeServices(input){
   if(!Array.isArray(input)||input.length>40)fail(400,'Danh sách dịch vụ không hợp lệ');
   return input.map(s=>({id:slug(s.id),name:String(s.name||'').slice(0,128),type:['docker','systemd'].includes(s.type)?s.type:'unknown',state:String(s.state||'unknown').slice(0,40),restart_allowed:s.restart_allowed===true,logs_allowed:s.logs_allowed===true}));
 }
-async function listNodes(env){const data=await env.DB.prepare('SELECT id,name,provider,host,last_seen,metrics,services,version,token_hash IS NOT NULL AS enrolled FROM nodes ORDER BY provider,id').all();return data.results.map(n=>({...n,metrics:n.metrics?JSON.parse(n.metrics):null,services:JSON.parse(n.services),status:!n.last_seen?'pending':now()-n.last_seen>120?'offline':'online',age_seconds:n.last_seen?now()-n.last_seen:null}));}
+export function resourceCapacity(metrics){
+  const m=metrics||{},finite=n=>typeof n==='number'&&Number.isFinite(n),pct=n=>finite(n)&&n>=0&&n<=100;
+  const ram=finite(m.memory_gib)&&m.memory_gib>0&&pct(m.ram)?{used:m.memory_gib*m.ram/100,total:m.memory_gib,free:m.memory_gib*(1-m.ram/100),approximate:true}:null;
+  // Legacy agents report rounded percentage + free space, not disk total. Never invent a total at 100%.
+  const disk=pct(m.disk)&&m.disk<100&&finite(m.disk_free_gib)&&m.disk_free_gib>0?{used:m.disk_free_gib*m.disk/(100-m.disk),total:m.disk_free_gib/(1-m.disk/100),free:m.disk_free_gib,approximate:true}:null;
+  return {ram,disk};
+}
+export function terminalUrl(env,nodeId){
+  try{const raw=JSON.parse(env.SSH_TERMINALS||'{}')[nodeId];if(typeof raw!=='string')return null;const url=new URL(raw),domain=new URL(env.APP_ORIGIN||ORIGIN).hostname.replace(/^vps\./,'');if(url.protocol!=='https:'||!url.hostname.endsWith('.'+domain)||url.username||url.password||url.port||url.pathname!=='/'||url.search||url.hash)return null;return url.href;}catch{return null;}
+}
+async function listNodes(env){const data=await env.DB.prepare('SELECT id,name,provider,host,last_seen,metrics,services,version,token_hash IS NOT NULL AS enrolled FROM nodes ORDER BY provider,id').all();return data.results.map(n=>{const metrics=n.metrics?JSON.parse(n.metrics):null;return {...n,metrics,capacity:resourceCapacity(metrics),terminal_url:terminalUrl(env,n.id),services:JSON.parse(n.services),status:!n.last_seen?'pending':now()-n.last_seen>120?'offline':'online',age_seconds:n.last_seen?now()-n.last_seen:null};});}
 export async function createJob(env,actor,nodeId,action,service,chat=null){
   slug(nodeId);slug(service);if(!['restart','logs'].includes(action))fail(400,'Thao tác không được phép');
   const node=await env.DB.prepare('SELECT * FROM nodes WHERE id=? AND enabled=1').bind(nodeId).first();

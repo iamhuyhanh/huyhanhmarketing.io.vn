@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {DatabaseSync} from 'node:sqlite';
 import {readFileSync} from 'node:fs';
-import worker,{handler,operator,digest,createJob,confirmJob,claimJob,sanitizeMetrics,sanitizeServices,maintenance,csrf} from '../dist/worker.mjs';
+import worker,{handler,operator,digest,createJob,confirmJob,claimJob,sanitizeMetrics,sanitizeServices,maintenance,csrf,resourceCapacity,terminalUrl} from '../dist/worker.mjs';
 
 class Statement{
   constructor(db,sql,values=[]){this.db=db;this.sql=sql;this.values=values;}
@@ -35,6 +35,9 @@ test('JWT validates signature issuer audience owner and expiry',async()=>{
 });
 test('CSRF requires exact origin and JSON',()=>{assert.throws(()=>csrf(req('/api/jobs',{}, {Origin:'https://evil.invalid'}),env()));assert.throws(()=>csrf(new Request('https://vps.huyhanhmarketing.io.vn/api/jobs',{method:'POST',headers:{Origin:'https://vps.huyhanhmarketing.io.vn','Content-Type':'text/plain'},body:'{}'}),env()));});
 test('metrics never retain arbitrary host payload or invalid numbers',()=>{const m=sanitizeMetrics({cpu:Infinity,ram:-1,disk:101,token:'secret',hostname:'host<script>'});assert.equal(m.cpu,null);assert.equal(m.ram,null);assert.equal(m.disk,null);assert(!('token'in m));assert.equal(m.hostname,'hostscript');});
+test('capacity conversion preserves usage/free totals and marks rounded legacy data as approximate',()=>{const c=resourceCapacity({memory_gib:24,ram:25,disk:60,disk_free_gib:80});assert.deepEqual(c.ram,{used:6,total:24,free:18,approximate:true});assert.equal(c.disk.used,120);assert.equal(c.disk.total,200);assert.equal(c.disk.free,80);assert.equal(c.disk.approximate,true);});
+test('missing or full disk never fabricates a capacity or divides by zero',()=>{for(const m of [null,{}, {disk:100,disk_free_gib:0},{disk:99.9,disk_free_gib:0},{disk:NaN,disk_free_gib:4},{disk:50,disk_free_gib:Infinity}])assert.equal(resourceCapacity(m).disk,null);assert.equal(resourceCapacity({memory_gib:24,ram:0}).ram.used,0);assert.equal(resourceCapacity({memory_gib:24,ram:100}).ram.free,0);assert.equal(resourceCapacity({memory_gib:24,ram:-1}).ram,null);});
+test('terminal links stay disabled until explicitly configured on a dedicated owned HTTPS hostname',()=>{const e=env();assert.equal(terminalUrl(e,'oracle'),null);for(const url of ['javascript:alert(1)','https://evil.invalid/','https://ssh.example.com/','https://ssh.huyhanhmarketing.io.vn.evil.invalid/','https://user:pass@ssh.huyhanhmarketing.io.vn/','https://ssh.huyhanhmarketing.io.vn:8443/','https://ssh.huyhanhmarketing.io.vn/path','https://ssh.huyhanhmarketing.io.vn/?token=secret','http://ssh.huyhanhmarketing.io.vn/'])assert.equal(terminalUrl({...e,SSH_TERMINALS:JSON.stringify({oracle:url})},'oracle'),null);assert.equal(terminalUrl({...e,SSH_TERMINALS:JSON.stringify({oracle:'https://ssh-oracle.huyhanhmarketing.io.vn'})},'oracle'),'https://ssh-oracle.huyhanhmarketing.io.vn/');});
 test('service list rejects path traversal and truthy string permissions',()=>{assert.throws(()=>sanitizeServices([{id:'../../etc/passwd'}]));const [s]=sanitizeServices([{id:'hermes',restart_allowed:'true'}]);assert.equal(s.restart_allowed,false);});
 test('restart disabled locally cannot prepare and offline node cannot receive jobs',async()=>{const e=env();online(e,'hermes',{restart_allowed:false});await assert.rejects(createJob(e,'owner','hermes','restart','hermes'),/cấp quyền/);await assert.rejects(createJob(e,'owner','n8n','restart','hermes'),/chưa kết nối/);});
 test('restart preparation does not queue a command',async()=>{const e=env();online(e);const job=await createJob(e,'owner','hermes','restart','hermes');assert.equal(job.state,'prepared');assert.equal(await claimJob(e,'hermes'),null);});
