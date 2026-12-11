@@ -2,7 +2,7 @@ import {readFile,writeFile,mkdir} from 'node:fs/promises';
 import {createHash} from 'node:crypto';
 const agent = await readFile('agent/agent.py','utf8');
 const installer = (await readFile('agent/install.py','utf8')).replace('AGENT_SHA256_PLACEHOLDER',createHash('sha256').update(agent).digest('hex'));
-const assets = {HTML:await readFile('src/ui.html','utf8'),SCHEMA:await readFile('schema.sql','utf8'),AGENT_SOURCE:agent,INSTALLER:installer};
+const assets = {HTML:await readFile('src/ui.html','utf8'),SCHEMA:await readFile('schema.sql','utf8'),AGENT_SOURCE:agent,INSTALLER:installer,SSH_INSTALLER:await readFile('ssh/install.py','utf8')};
 const constants=Object.entries(assets).map(([name,value])=>'const '+name+' = '+JSON.stringify(value)+';').join('\n');
 const code=(await readFile('src/worker.mjs','utf8')).replace(/^import .*?from '\.\/assets\.mjs';\n/,'');
 await mkdir('dist',{recursive:true});

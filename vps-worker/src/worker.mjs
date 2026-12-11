@@ -1,6 +1,6 @@
-import { HTML, SCHEMA, AGENT_SOURCE, INSTALLER } from './assets.mjs';
+import { HTML, SCHEMA, AGENT_SOURCE, INSTALLER, SSH_INSTALLER } from './assets.mjs';
 
-const VERSION='2.1.0';
+const VERSION='2.1.1';
 const NODE_RE=/^[a-z0-9][a-z0-9_-]{0,47}$/;
 const ORIGIN='https://vps.huyhanhmarketing.io.vn';
 const encoder=new TextEncoder();
@@ -228,6 +228,7 @@ export async function handler(request,env){
     const agent=path.match(/^\/agent\/([a-z0-9_-]+)\/cycle$/);if(agent&&request.method==='POST')return await agentCycle(request,env,agent[1]);
     if(path==='/agent/agent.py'&&request.method==='GET')return textResponse(AGENT_SOURCE);
     if(path==='/agent/install.py'&&request.method==='GET')return textResponse(INSTALLER);
+    if(path==='/ssh/install.py'&&request.method==='GET')return textResponse(SSH_INSTALLER);
     if(path.startsWith('/api/'))return await operatorRoute(request,env,path,await operator(request,env));
     if(path==='/'&&request.method==='GET')return new Response(HTML,{headers:{'Content-Type':'text/html; charset=utf-8','Cache-Control':'no-store','X-Content-Type-Options':'nosniff','Referrer-Policy':'no-referrer','X-Frame-Options':'DENY','Content-Security-Policy':"default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'"}});
     if(path==='/favicon.ico')return new Response(null,{status:204});
