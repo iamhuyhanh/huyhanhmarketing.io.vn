@@ -1,6 +1,6 @@
 import { HTML, SCHEMA, AGENT_SOURCE, INSTALLER, SSH_INSTALLER } from './assets.mjs';
 
-const VERSION='2.2.0';
+const VERSION='2.2.1';
 const NODE_RE=/^[a-z0-9][a-z0-9_-]{0,47}$/;
 const ORIGIN='https://vps.huyhanhmarketing.io.vn';
 const encoder=new TextEncoder();
@@ -194,6 +194,28 @@ async function operatorRoute(request,env,path,who){
   fail(404,'Không tìm thấy');
 }
 
+// Persist the hourly cleanup claim in D1 so cold starts and overlapping cron runs
+// cannot turn retention back into a full cleanup every minute. Retention windows
+// stay unchanged; a failed transaction releases its claim for the next cron tick.
+export async function cleanupHistory(env,stamp=now()){
+  const claim=await env.DB.prepare("INSERT INTO settings(key,value) VALUES('last_history_cleanup',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value WHERE CAST(settings.value AS INTEGER)<=? RETURNING key").bind(String(stamp),stamp-3600).first();
+  if(!claim)return false;
+  try{
+    await env.DB.batch([
+      env.DB.prepare('DELETE FROM samples WHERE bucket<?').bind(stamp-7*86400),
+      env.DB.prepare('DELETE FROM telegram_updates WHERE created<?').bind(stamp-7*86400),
+      env.DB.prepare('DELETE FROM pairings WHERE expires<?').bind(stamp-86400),
+      env.DB.prepare('DELETE FROM audit WHERE at<?').bind(stamp-30*86400),
+      env.DB.prepare('DELETE FROM jobs WHERE created<?').bind(stamp-30*86400),
+      env.DB.prepare('DELETE FROM notifications WHERE created<? AND sent IS NOT NULL').bind(stamp-7*86400)
+    ]);
+    return true;
+  }catch(error){
+    await env.DB.prepare("DELETE FROM settings WHERE key='last_history_cleanup' AND value=?").bind(String(stamp)).run();
+    throw error;
+  }
+}
+
 export async function maintenance(env){
   await init(env);const stamp=now(),chat=await setting(env,'telegram_chat'),nodes=await listNodes(env);
   for(const node of nodes){
@@ -209,14 +231,9 @@ export async function maintenance(env){
   }
   await env.DB.batch([
     env.DB.prepare("UPDATE jobs SET state='expired' WHERE expires<? AND state IN ('prepared','queued')").bind(stamp),
-    env.DB.prepare("UPDATE jobs SET state='unknown',finished=?,result=? WHERE state='claimed' AND claimed<?").bind(stamp,JSON.stringify({ok:false,message:'Agent chưa xác nhận kết quả. Không tự chạy lại; kiểm tra trực tiếp.'}),stamp-300),
-    env.DB.prepare('DELETE FROM samples WHERE bucket<?').bind(stamp-7*86400),
-    env.DB.prepare('DELETE FROM telegram_updates WHERE created<?').bind(stamp-7*86400),
-    env.DB.prepare('DELETE FROM pairings WHERE expires<?').bind(stamp-86400),
-    env.DB.prepare('DELETE FROM audit WHERE at<?').bind(stamp-30*86400),
-    env.DB.prepare('DELETE FROM jobs WHERE created<?').bind(stamp-30*86400),
-    env.DB.prepare('DELETE FROM notifications WHERE created<? AND sent IS NOT NULL').bind(stamp-7*86400)
+    env.DB.prepare("UPDATE jobs SET state='unknown',finished=?,result=? WHERE state='claimed' AND claimed<?").bind(stamp,JSON.stringify({ok:false,message:'Agent chưa xác nhận kết quả. Không tự chạy lại; kiểm tra trực tiếp.'}),stamp-300)
   ]);
+  await cleanupHistory(env,stamp);
   if(env.TELEGRAM_BOT_TOKEN){const outbox=(await env.DB.prepare('SELECT id,chat,text FROM notifications WHERE sent IS NULL ORDER BY created LIMIT 10').all()).results;for(const item of outbox){try{await send(env,item.chat,item.text);await env.DB.prepare('UPDATE notifications SET sent=? WHERE id=? AND sent IS NULL').bind(now(),item.id).run();}catch{break;}}}
 }
 

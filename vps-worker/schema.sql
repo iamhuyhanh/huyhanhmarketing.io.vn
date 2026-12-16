@@ -9,3 +9,12 @@ CREATE TABLE IF NOT EXISTS telegram_updates (id INTEGER PRIMARY KEY, created INT
 CREATE TABLE IF NOT EXISTS audit (id INTEGER PRIMARY KEY AUTOINCREMENT, at INTEGER NOT NULL, actor TEXT NOT NULL, action TEXT NOT NULL, node_id TEXT, service TEXT, detail TEXT);
 CREATE TABLE IF NOT EXISTS alerts (node_id TEXT NOT NULL, kind TEXT NOT NULL, since INTEGER NOT NULL, active INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(node_id,kind));
 CREATE TABLE IF NOT EXISTS notifications (id TEXT PRIMARY KEY, chat TEXT NOT NULL, text TEXT NOT NULL, created INTEGER NOT NULL, sent INTEGER);
+CREATE INDEX IF NOT EXISTS samples_retention ON samples(bucket);
+CREATE INDEX IF NOT EXISTS telegram_updates_retention ON telegram_updates(created);
+CREATE INDEX IF NOT EXISTS pairings_retention ON pairings(expires);
+CREATE INDEX IF NOT EXISTS audit_retention ON audit(at);
+CREATE INDEX IF NOT EXISTS jobs_retention ON jobs(created);
+CREATE INDEX IF NOT EXISTS jobs_expiry ON jobs(state,expires);
+CREATE INDEX IF NOT EXISTS jobs_claimed_timeout ON jobs(claimed) WHERE state='claimed';
+CREATE INDEX IF NOT EXISTS notifications_outbox ON notifications(created) WHERE sent IS NULL;
+CREATE INDEX IF NOT EXISTS notifications_retention ON notifications(created) WHERE sent IS NOT NULL;

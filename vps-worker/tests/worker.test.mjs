@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {DatabaseSync} from 'node:sqlite';
 import {readFileSync} from 'node:fs';
-import worker,{handler,operator,digest,createJob,confirmJob,claimJob,sanitizeMetrics,sanitizeServices,maintenance,csrf,resourceCapacity,terminalUrl} from '../dist/worker.mjs';
+import worker,{handler,operator,digest,createJob,confirmJob,claimJob,sanitizeMetrics,sanitizeServices,maintenance,cleanupHistory,csrf,resourceCapacity,terminalUrl} from '../dist/worker.mjs';
 
 class Statement{
   constructor(db,sql,values=[]){this.db=db;this.sql=sql;this.values=values;}
@@ -51,3 +51,40 @@ test('agent cannot acknowledge results for another node',async()=>{const e=env()
 test('Telegram requires secret header before any database changes',async()=>{const e=env();e.TELEGRAM_BOT_TOKEN='123:example';assert.equal((await handler(req('/telegram/webhook',{update_id:1}),e)).status,401);assert.equal(e.DB.db.prepare('SELECT count(*) AS n FROM telegram_updates').get().n,0);});
 test('maintenance expires stale queue and preserves ambiguous executed command',async()=>{const e=env();online(e);const job=await createJob(e,'owner','hermes','logs','hermes');e.DB.db.prepare('UPDATE jobs SET expires=? WHERE id=?').run(stamp()-1,job.id);await maintenance(e);assert.equal(e.DB.db.prepare('SELECT state FROM jobs WHERE id=?').get(job.id).state,'expired');const next=await createJob(e,'owner','hermes','logs','hermes');await claimJob(e,'hermes');e.DB.db.prepare('UPDATE jobs SET claimed=? WHERE id=?').run(stamp()-400,next.id);await maintenance(e);assert.equal(e.DB.db.prepare('SELECT state FROM jobs WHERE id=?').get(next.id).state,'unknown');assert.equal(await claimJob(e,'hermes'),null);});
 test('disconnect does not falsely emit metric recovery',async()=>{const e=env();e.DB.db.prepare('UPDATE nodes SET last_seen=? WHERE id=?').run(stamp()-400,'hermes');e.DB.db.prepare('INSERT INTO alerts(node_id,kind,since,active) VALUES(?,?,?,?)').run('hermes','cpu',stamp()-1000,1);await maintenance(e);assert.equal(e.DB.db.prepare('SELECT active FROM alerts WHERE node_id=? AND kind=?').get('hermes','cpu').active,1);});
+
+test('retention keeps seven-day samples, thirty-day audit and unsent notifications',async()=>{
+  const e=env(),at=stamp(),week=7*86400,month=30*86400;
+  for(const bucket of [at-week-1,at-week,at])e.DB.db.prepare('INSERT INTO samples(node_id,bucket) VALUES(?,?)').run('oracle',bucket);
+  for(const created of [at-week-1,at-week])e.DB.db.prepare('INSERT INTO telegram_updates(id,created) VALUES(?,?)').run(created,created);
+  for(const time of [at-month-1,at-month])e.DB.db.prepare('INSERT INTO audit(at,actor,action) VALUES(?,?,?)').run(time,'test','test');
+  for(const [id,created,sent] of [['old-sent',at-week-1,at],['boundary',at-week,at],['unsent',at-month,null]])e.DB.db.prepare('INSERT INTO notifications(id,chat,text,created,sent) VALUES(?,?,?,?,?)').run(id,'test','test',created,sent);
+  assert.equal(await cleanupHistory(e,at),true);
+  assert.deepEqual(e.DB.db.prepare('SELECT bucket FROM samples ORDER BY bucket').all().map(r=>r.bucket),[at-week,at]);
+  assert.equal(e.DB.db.prepare('SELECT count(*) AS n FROM telegram_updates').get().n,1);
+  assert.equal(e.DB.db.prepare('SELECT at FROM audit').get().at,at-month);
+  assert.deepEqual(e.DB.db.prepare('SELECT id FROM notifications ORDER BY id').all().map(r=>r.id),['boundary','unsent']);
+});
+test('hourly retention survives cold-start equivalents and overlapping invocations',async()=>{
+  const e=env(),at=stamp();let batches=0;const batch=e.DB.batch.bind(e.DB);e.DB.batch=async sql=>{batches++;return batch(sql)};
+  const results=await Promise.all([cleanupHistory(e,at),cleanupHistory({...e},at)]);
+  assert.equal(results.filter(Boolean).length,1);assert.equal(batches,1);
+  assert.equal(await cleanupHistory(e,at+3599),false);assert.equal(batches,1);
+  assert.equal(await cleanupHistory(e,at+3600),true);assert.equal(batches,2);
+});
+test('failed cleanup releases its hourly claim and can retry on the next minute',async()=>{
+  const e=env(),at=stamp(),batch=e.DB.batch.bind(e.DB);e.DB.batch=async()=>{throw Error('temporary database failure')};
+  await assert.rejects(cleanupHistory(e,at),/temporary database failure/);
+  assert.equal(e.DB.db.prepare("SELECT value FROM settings WHERE key='last_history_cleanup'").get(),undefined);
+  e.DB.batch=batch;assert.equal(await cleanupHistory(e,at+60),true);
+});
+test('retention and outbox queries use time indexes instead of full-table scans',()=>{
+  const e=env();for(const [sql,index] of [
+    ['DELETE FROM samples WHERE bucket<?','samples_retention'],
+    ['DELETE FROM telegram_updates WHERE created<?','telegram_updates_retention'],
+    ['DELETE FROM pairings WHERE expires<?','pairings_retention'],
+    ['DELETE FROM audit WHERE at<?','audit_retention'],
+    ['DELETE FROM jobs WHERE created<?','jobs_retention'],
+    ['DELETE FROM notifications WHERE created<? AND sent IS NOT NULL','notifications_retention'],
+    ['SELECT id,chat,text FROM notifications WHERE sent IS NULL ORDER BY created LIMIT ?','notifications_outbox']
+  ])assert(e.DB.db.prepare('EXPLAIN QUERY PLAN '+sql).all(1).some(row=>row.detail.includes(index)),sql);
+});
